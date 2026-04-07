@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>중독 예방: 지능형 추격 미로</title>
+    <style>
+        body { margin: 0; background-color: #000; color: white; text-align: center; font-family: 'Malgun Gothic', sans-serif; overflow: hidden; }
+        .overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.9); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100; }
+        #ui { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 10; background: rgba(20,20,20,0.95); padding: 10px 20px; border-radius: 10px; border: 2px solid #ff4d4d; min-width: 250px; }
+        #timer { font-size: 28px; font-weight: bold; color: #ff4d4d; }
+        #quizBox { background: #1a1a2e; border: 4px solid #ffd700; padding: 30px; border-radius: 20px; width: 450px; text-align: center; }
+        .btn-box { display: flex; gap: 20px; justify-content: center; margin-top: 25px; }
+        button { padding: 12px 30px; font-size: 1.2rem; font-weight: bold; cursor: pointer; background-color: #ff4d4d; color: white; border: none; border-radius: 5px; }
+        .btn-ox { background-color: #3b82f6; width: 120px; font-size: 2.5rem; }
+        .hidden { display: none !important; }
+        canvas { display: block; }
+    </style>
+</head>
+<body>
+
+<div id="startScreen" class="overlay">
+    <h1>🚫 중독 예방: 지능형 미로 🚫</h1>
+    <p>몬스터가 이제 경로를 찾아 당신을 쫓습니다! 매우 빠릅니다.<br>30초 내 탈출! 🎁 10개를 찾아 퀴즈를 풀고 시간을 버세요.</p>
+    <button onclick="startGame()">게임 시작 (30초)</button>
+</div>
+
+<div id="quizOverlay" class="overlay hidden">
+    <div id="quizBox">
+        <h2 id="quizCategory" style="color:#ffd700; margin-top:0;">[중독 퀴즈]</h2>
+        <p id="quizText" style="font-size:1.3rem; margin: 20px 0;">질문 내용</p>
+        <p id="quizChance" style="color:#ff4d4d; font-weight:bold;">남은 기회: 2번</p>
+        <div class="btn-box">
+            <button class="btn-ox" onclick="handleAnswer(true)">O</button>
+            <button class="btn-ox" onclick="handleAnswer(false)">X</button>
+        </div>
+    </div>
+</div>
+
+<div id="resultScreen" class="overlay hidden">
+    <h1 id="resultTitle">결과</h1>
+    <p id="resultMsg" style="font-size:1.2rem; margin-bottom:30px;"></p>
+    <button onclick="location.reload()">다시 시작하기</button>
+</div>
+
+<div id="ui">⏳ 남은 시간: <span id="timer">30</span>초</div>
+<canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const timerDisplay = document.getElementById("timer");
+    
+    const gridSize = 51; // 1.5배 커진 미로
+    const tileSize = 50;
+    const viewDistance = 7;
+    let timeLeft = 30;
+    let gameActive = false;
+    let maze = [];
+    let player = { x: 1, y: 1 };
+    let monsters = [{x: 49, y: 1, emoji: "👾"}, {x: 1, y: 49, emoji: "👹"}];
+    let quizChance = 2;
+    let currentQuiz = null;
+
+    let quizPool = [
+        { q: "마약은 뇌세포를 직접 파괴하며 기억력을 영구적으로 손상시킨다.", a: true, c: "마약" },
+        { q: "스마트폰을 밤늦게 사용하면 멜라토닌 분비가 억제되어 불면증을 유발한다.", a: true, c: "인터넷" },
+        { q: "술은 소량이라도 뇌의 전두엽 기능을 마비시켜 판단력을 흐리게 한다.", a: true, c: "알코올" },
+        { q: "청소년 도박 중독은 성인 중독보다 회복 속도가 훨씬 빠르다.", a: false, c: "도박" },
+        { q: "중독은 의지의 문제일 뿐, 뇌 질환으로 분류되지 않는다.", a: false, c: "중독상식" },
+        { q: "도박에서 잃은 돈을 다시 도박으로 따겠다는 생각은 중독의 전형적인 증상이다.", a: true, c: "도박" },
+        { q: "전자담배는 일반 담배보다 몸에 전혀 해롭지 않아 중독 위험이 없다.", a: false, c: "흡연" },
+        { q: "게임 시간이 줄어들면 불안하고 초조해지는 것은 금단 증상의 하나이다.", a: true, c: "게임" },
+        { q: "마약류 의약품은 의사의 처방이 있어도 오남용 시 중독될 수 있다.", a: true, c: "약물" },
+        { q: "인터넷/스마트폰 중독은 신체적 건강(목, 허리 등)과는 무관하다.", a: false, c: "인터넷" }
+    ];
+
+    function generateMaze(size) {
+        let matrix = Array.from({ length: size }, () => Array(size).fill(1));
+        function walk(x, y) {
+            matrix[y][x] = 0;
+            const dirs = [[0, -2], [0, 2], [-2, 0], [2, 0]].sort(() => Math.random() - 0.5);
+            for (let [dx, dy] of dirs) {
+                let nx = x + dx, ny = y + dy;
+                if (nx > 0 && nx < size - 1 && ny > 0 && ny < size - 1 && matrix[ny][nx] === 1) {
+                    matrix[y + dy / 2][x + dx / 2] = 0; walk(nx, ny);
+                }
+            }
+        }
+        walk(1, 1);
+        let items = 0;
+        while(items < 10) { // 아이템 10개 배치
+            let rx = Math.floor(Math.random()*(size-2))+1, ry = Math.floor(Math.random()*(size-2))+1;
+            if(matrix[ry][rx] === 0 && (rx!==1 || ry!==1)) { matrix[ry][rx] = 5; items++; }
+        }
+        matrix[size-2][size-2] = 9; return matrix;
+    }
+
+    function startGame() {
+        document.getElementById("startScreen").classList.add("hidden");
+        document.getElementById("ui").style.display = "block";
+        gameActive = true;
+        maze = generateMaze(gridSize);
+        draw();
+        const timerInterval = setInterval(() => {
+            if (!gameActive) { clearInterval(timerInterval); return; }
+            if (document.getElementById("quizOverlay").classList.contains("hidden")) {
+                timeLeft--; timerDisplay.innerText = timeLeft;
+                if (timeLeft <= 0) endGame(false, "⏰ 시간 초과! 중독의 그림자가 당신을 덮쳤습니다.");
+            }
+        }, 1000);
+    }
+
+    function triggerQuiz(x, y) {
+        if (quizPool.length === 0) { alert("모든 퀴즈를 풀었습니다!"); maze[y][x] = 0; return; }
+        const idx = Math.floor(Math.random() * quizPool.length);
+        currentQuiz = quizPool[idx];
+        quizPool.splice(idx, 1); // 문제 중복 방지
+        quizChance = 2; maze[y][x] = 0;
+        document.getElementById("quizCategory").innerText = `[${currentQuiz.c} 예방 교육]`;
+        document.getElementById("quizText").innerText = currentQuiz.q;
+        document.getElementById("quizChance").innerText = `남은 기회: ${quizChance}번`;
+        document.getElementById("quizOverlay").classList.remove("hidden");
+    }
+
+    function handleAnswer(ans) {
+        if (ans === currentQuiz.a) {
+            alert("정답! ⏳ 7초 추가."); timeLeft += 7;
+            document.getElementById("quizOverlay").classList.add("hidden");
+        } else {
+            quizChance--;
+            if (quizChance > 0) {
+                alert(`틀렸습니다! 1번의 기회가 더 있습니다.`);
+                document.getElementById("quizChance").innerText = `남은 기회: ${quizChance}번`;
+            } else {
+                alert("기회를 모두 소진했습니다.");
+                document.getElementById("quizOverlay").classList.add("hidden");
+            }
+        }
+        draw();
+    }
+
+    // 똑똑한 몬스터 이동 (A* 단순화 버전)
+    function moveSmartMonsters() {
+        monsters.forEach(m => {
+            // 속도 2배: 플레이어가 1번 움직일 때 몬스터는 이동 시도를 더 자주 함
+            for(let i=0; i<2; i++) {
+                let dx = player.x - m.x, dy = player.y - m.y;
+                let moves = [];
+                if (dx !== 0) moves.push({x: m.x + (dx > 0 ? 1 : -1), y: m.y});
+                if (dy !== 0) moves.push({x: m.x, y: m.y + (dy > 0 ? 1 : -1)});
+                
+                // 가능한 움직임 중 벽이 아닌 곳 선택
+                let validMove = moves.find(move => maze[move.y] && maze[move.y][move.x] !== 1);
+                if (validMove) {
+                    m.x = validMove.x; m.y = validMove.y;
+                } else {
+                    // 막혔을 때 우회 시도
+                    let backupMoves = [{x:m.x+1, y:m.y},{x:m.x-1, y:m.y},{x:m.x, y:m.y+1},{x:m.x, y:m.y-1}];
+                    let escape = backupMoves.find(mv => maze[mv.y] && maze[mv.y][mv.x] !== 1 && (mv.x !== m.prevX || mv.y !== m.prevY));
+                    if (escape) { m.prevX = m.x; m.prevY = m.y; m.x = escape.x; m.y = escape.y; }
+                }
+            }
+            if (m.x === player.x && m.y === player.y) endGame(false, "👾 똑똑해진 몬스터에게 잡혔습니다!");
+        });
+    }
+
+    function endGame(isWin, message) {
+        gameActive = false; document.getElementById("ui").classList.add("hidden");
+        document.getElementById("resultScreen").classList.remove("hidden");
+        document.getElementById("resultTitle").innerText = isWin ? "🎊 탈출 성공 🎊" : "💀 게임 오버 💀";
+        document.getElementById("resultMsg").innerText = message;
+    }
+
+    function draw() {
+        if(!gameActive) return;
+        canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+        ctx.fillStyle = "#000"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const camX = canvas.width/2 - player.x*tileSize - tileSize/2;
+        const camY = canvas.height/2 - player.y*tileSize - tileSize/2;
+        ctx.save(); ctx.translate(camX, camY);
+        for (let y = 0; y < gridSize; y++) {
+            for (let x = 0; x < gridSize; x++) {
+                if (Math.hypot(x - player.x, y - player.y) > viewDistance) continue;
+                const dx = x * tileSize, dy = y * tileSize;
+                ctx.fillStyle = "#111"; ctx.fillRect(dx, dy, tileSize, tileSize);
+                if (maze[y][x] === 1) {
+                    ctx.strokeStyle = "#00f0ff"; ctx.lineWidth = 1; ctx.strokeRect(dx+5, dy+5, tileSize-10, tileSize-10);
+                } else if (maze[y][x] === 9) {
+                    ctx.font = `${tileSize*0.7}px serif`; ctx.textAlign="center"; ctx.textBaseline="middle";
+                    ctx.fillText("✨", dx+tileSize/2, dy+tileSize/2);
+                } else if (maze[y][x] === 5) {
+                    ctx.font = `${tileSize*0.6}px serif`; ctx.textAlign="center"; ctx.textBaseline="middle";
+                    ctx.fillText("🎁", dx+tileSize/2, dy+tileSize/2);
+                }
+            }
+        }
+        monsters.forEach(m => {
+            if (Math.hypot(m.x - player.x, m.y - player.y) <= viewDistance) {
+                ctx.font = `${tileSize*0.7}px serif`; ctx.textAlign="center"; ctx.textBaseline="middle";
+                ctx.fillText(m.emoji, m.x*tileSize+tileSize/2, m.y*tileSize+tileSize/2);
+            }
+        });
+        ctx.font = `${tileSize*0.7}px serif`; ctx.textAlign="center"; ctx.textBaseline="middle";
+        ctx.fillText("🔵", player.x*tileSize+tileSize/2, player.y*tileSize+tileSize/2);
+        ctx.restore();
+    }
+
+    window.addEventListener("keydown", (e) => {
+        if (!gameActive || !document.getElementById("quizOverlay").classList.contains("hidden")) return;
+        let nx = player.x, ny = player.y;
+        if (e.key === "ArrowUp") ny--; else if (e.key === "ArrowDown") ny++;
+        else if (e.key === "ArrowLeft") nx--; else if (e.key === "ArrowRight") nx++;
+        if (maze[ny] && maze[ny][nx] !== 1) {
+            player.x = nx; player.y = ny;
+            if (maze[ny][nx] === 9) endGame(true, "유혹을 이겨낸 당신의 미래는 밝습니다!");
+            if (maze[ny][nx] === 5) triggerQuiz(nx, ny);
+            moveSmartMonsters(); draw();
+        }
+    });
+    window.addEventListener("resize", draw);
+</script>
+</body>
+</html>
